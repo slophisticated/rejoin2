@@ -1,5 +1,16 @@
 ## 📝 Rejoin Installation Guide
 
+## Arrange Window saja (tanpa full Rejoin)
+
+Kalau sudah pakai rejoin lain dan cuma mau ambil fitur atur grid jendela floating App Cloner:
+```sh
+curl -sL https://raw.githubusercontent.com/slophisticated/rejoin2/main/install_window.sh | sh
+```
+Script `arrange-window` terpasang di `$PREFIX/bin/arrange-window` (tidak butuh Lua/Git/SQLite dan tidak menyentuh Termux:Boot).
+- Jalankan `arrange-window --stop` untuk menutup clone yang sedang aktif (via kill PID aman, bukan `am force-stop`) lalu langsung menata grid.
+- Jalankan `arrange-window --setup-device` jika freeform / resizable / smallest width 600dp belum aktif.
+- Jalankan `arrange-window --uninstall` untuk menghapus.
+
 ## Volume gagal diatur saat install
 
 Kalau langkah **5/8 Setting device** menampilkan `[!!] Suara: volume alarm 0`

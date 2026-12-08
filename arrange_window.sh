@@ -1,0 +1,627 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Standalone floating window arranger for App Cloner Roblox clones (Termux + root).
+#
+# Arranges clones in a grid by writing app_cloner_current_window_{left,top,right,bottom}
+# into /data/data/<pkg>/shared_prefs/<pkg>_preferences.xml (same grid math and safe
+# write rules as rejoin2's managers/window_layout.lua).
+#
+# Install:
+#   curl -sL https://raw.githubusercontent.com/slophisticated/rejoin2/main/install_window.sh | sh
+#
+# Usage:
+#   arrange-window [opsi] [package1 package2 ...]
+
+COLS=0
+GAP=0
+OFFSET_TOP=0
+OVERLAP=80
+ORIENTATION="landscape"
+MANUAL_SIZE=""
+PREFIX_FILTER=""
+DO_STOP=0
+DRY_RUN=0
+DO_VERIFY=0
+DO_SETUP_DEVICE=0
+DO_UNINSTALL=0
+TOLERANCE=10
+SELF_PATH="$0"
+
+ok()   { printf '  [OK] %s\n' "$*"; }
+warn() { printf '  [!!] %s\n' "$*"; }
+info() { printf '  [--] %s\n' "$*"; }
+die()  { printf '  [XX] %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+Pemakaian: arrange-window [opsi] [package1 package2 ...]
+
+Mengatur posisi jendela floating App Cloner (clone Roblox) ke dalam grid.
+Tanpa argumen package, semua clone Roblox yang terpasang dideteksi otomatis.
+
+Opsi:
+  --stop                 Tutup clone yang masih jalan (kill PID aman, bukan force-stop)
+                         lalu atur posisinya
+  --cols N               Jumlah kolom grid (0 = otomatis, default: 0)
+  --gap N                Jarak antar jendela dalam pixel (default: 0)
+  --overlap N            Baris atas numpuk ke bawah dalam pixel (0 = grid biasa, default: 80)
+  --top N                Jarak kosong di atas layar dalam pixel (default: 0)
+  --orientation MODE     landscape (default) atau auto
+  --size WxH             Paksa ukuran layar manual, mis. 1280x720
+  --prefix PREFIX        Tambahan filter prefix package, mis. com.apengjers.
+  --preview, --dry-run   Lihat hasil deteksi & koordinat grid tanpa menulis file
+  --verify               Cek apakah posisi tersimpan cocok dengan target grid
+  --setup-device         Aktifkan freeform, resizable, dan smallest width 600dp
+  --uninstall            Hapus arrange-window dari Termux
+  -h, --help             Tampilkan bantuan ini
+
+Contoh:
+  arrange-window
+  arrange-window --stop
+  arrange-window --cols 2 --overlap 80 --stop
+  arrange-window --preview
+  arrange-window --stop com.apengjers.v3 com.apengjers.v4 com.apengjers.v5 com.apengjers.v6
+EOF
+}
+
+is_uint() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+valid_pkg() {
+    case "$1" in
+        ''|*[!A-Za-z0-9_.]*) return 1 ;;
+        [A-Za-z_]*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Always detach stdin from /dev/null so Magisk `su` never switches the tty to raw mode.
+root() {
+    su -c "$1" </dev/null 2>/dev/null
+}
+
+root_all() {
+    su -c "$1" </dev/null 2>&1
+}
+
+# Parse CLI flags; remaining positional args are explicit package names.
+PKGS=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --stop)
+            DO_STOP=1
+            shift
+            ;;
+        --preview|--dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --verify)
+            DO_VERIFY=1
+            shift
+            ;;
+        --setup-device)
+            DO_SETUP_DEVICE=1
+            shift
+            ;;
+        --uninstall)
+            DO_UNINSTALL=1
+            shift
+            ;;
+        --cols)
+            [ $# -ge 2 ] && is_uint "$2" || die "--cols butuh angka >= 0"
+            COLS=$2
+            shift 2
+            ;;
+        --gap)
+            [ $# -ge 2 ] && is_uint "$2" || die "--gap butuh angka >= 0"
+            GAP=$2
+            shift 2
+            ;;
+        --overlap)
+            [ $# -ge 2 ] && is_uint "$2" || die "--overlap butuh angka >= 0"
+            OVERLAP=$2
+            shift 2
+            ;;
+        --top|--offset-top)
+            [ $# -ge 2 ] && is_uint "$2" || die "--top butuh angka >= 0"
+            OFFSET_TOP=$2
+            shift 2
+            ;;
+        --orientation)
+            [ $# -ge 2 ] || die "--orientation butuh nilai: landscape atau auto"
+            case "$2" in
+                landscape|auto) ORIENTATION=$2 ;;
+                *) die "--orientation harus 'landscape' atau 'auto'" ;;
+            esac
+            shift 2
+            ;;
+        --size)
+            [ $# -ge 2 ] || die "--size butuh format WxH (mis. 1280x720)"
+            MANUAL_SIZE=$2
+            shift 2
+            ;;
+        --prefix)
+            [ $# -ge 2 ] || die "--prefix butuh nilai (mis. com.apengjers.)"
+            PREFIX_FILTER=$2
+            shift 2
+            ;;
+        --)
+            shift
+            while [ $# -gt 0 ]; do
+                valid_pkg "$1" || die "nama package tidak valid: $1"
+                PKGS="${PKGS}${PKGS:+
+}$1"
+                shift
+            done
+            ;;
+        -*)
+            die "opsi tidak dikenal: $1 (cek: arrange-window --help)"
+            ;;
+        *)
+            valid_pkg "$1" || die "nama package tidak valid: $1"
+            PKGS="${PKGS}${PKGS:+
+}$1"
+            shift
+            ;;
+    esac
+done
+
+if [ "$DO_UNINSTALL" -eq 1 ]; then
+    TARGET="${PREFIX:-/data/data/com.termux/files/usr}/bin/arrange-window"
+    if [ -f "$TARGET" ]; then
+        rm -f "$TARGET" && ok "dihapus: $TARGET" || die "gagal menghapus $TARGET"
+    elif [ -f "$SELF_PATH" ]; then
+        rm -f "$SELF_PATH" && ok "dihapus: $SELF_PATH" || die "gagal menghapus $SELF_PATH"
+    else
+        info "arrange-window sudah tidak ada."
+    fi
+    exit 0
+fi
+
+# Verify root access.
+if ! root "id" | grep -q 'uid=0'; then
+    die "root belum aktif. Buka Magisk/KernelSU -> Superuser -> izinkan Termux, lalu ulangi."
+fi
+
+# Optional device setup for floating windows (freeform, resizable, smallest width 600dp).
+setup_device_window() {
+    printf '\n== Setting device untuk floating window\n'
+    set_global() {
+        key=$1; want=$2; label=$3
+        have=$(root "settings get global $key" | tr -d '\r')
+        if [ "$have" = "$want" ]; then
+            ok "$label (sudah)"
+            return
+        fi
+        root "settings put global $key $want" >/dev/null
+        have=$(root "settings get global $key" | tr -d '\r')
+        if [ "$have" = "$want" ]; then
+            ok "$label"
+        else
+            warn "$label gagal di-set (sekarang: ${have:-kosong})"
+        fi
+    }
+    set_global development_settings_enabled 1 "Developer options aktif"
+    set_global force_allow_on_external 1 "Force allow apps on external"
+    set_global force_resizable_activities 1 "Force activities to be resizable"
+    set_global enable_freeform_support 1 "Enable freeform windows"
+    set_global enable_non_resizable_multi_window 1 "Enable non-resizable in multi-window"
+
+    TARGET_SW=${SMALLEST_WIDTH:-600}
+    if ! is_uint "$TARGET_SW" || [ "$TARGET_SW" -lt 320 ] || [ "$TARGET_SW" -gt 1600 ]; then
+        TARGET_SW=600
+    fi
+    SIZE_OUT=$(root "wm size" | tr -d '\r')
+    DIM=$(printf '%s\n' "$SIZE_OUT" | grep -i 'override' | grep -oE '[0-9]+x[0-9]+' | head -1)
+    [ -z "$DIM" ] && DIM=$(printf '%s\n' "$SIZE_OUT" | grep -oE '[0-9]+x[0-9]+' | head -1)
+    DW=${DIM%x*}; DH=${DIM#*x}
+    if [ -n "$DIM" ] && is_uint "$DW" && is_uint "$DH"; then
+        SHORT=$DW
+        [ "$DH" -lt "$DW" ] && SHORT=$DH
+        WANT=$(( (SHORT * 160 + TARGET_SW / 2) / TARGET_SW ))
+        DENS=$(root "wm density" | tr -d '\r')
+        CUR=$(printf '%s\n' "$DENS" | grep -i 'override' | grep -oE '[0-9]+' | tail -1)
+        [ -z "$CUR" ] && CUR=$(printf '%s\n' "$DENS" | grep -oE '[0-9]+' | tail -1)
+        if [ "$CUR" = "$WANT" ]; then
+            ok "Smallest width ${TARGET_SW}dp (density $WANT, sudah)"
+        else
+            root "wm density $WANT" >/dev/null
+            NEW=$(root "wm density" | tr -d '\r' | grep -oE '[0-9]+' | tail -1)
+            if [ "$NEW" = "$WANT" ]; then
+                ok "Smallest width ${TARGET_SW}dp (density $CUR -> $WANT)"
+            else
+                warn "density gagal diubah ke $WANT (sekarang: ${NEW:-?})"
+            fi
+        fi
+    else
+        warn "ukuran layar tidak terbaca; smallest width dilewati"
+    fi
+    info "Reboot sekali supaya freeform & resizable aktif."
+}
+
+if [ "$DO_SETUP_DEVICE" -eq 1 ]; then
+    setup_device_window
+    if [ -z "$PKGS" ] && [ "$DO_VERIFY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ "$DO_STOP" -eq 0 ]; then
+        exit 0
+    fi
+fi
+
+# Detect screen size (same priority as WindowLayout screenSize).
+detect_screen() {
+    a=""; b=""
+    if [ -n "$MANUAL_SIZE" ]; then
+        a=${MANUAL_SIZE%x*}
+        b=${MANUAL_SIZE#*x}
+        if ! is_uint "$a" || ! is_uint "$b" || [ "$a" -le 0 ] || [ "$b" -le 0 ]; then
+            die "format --size tidak valid: $MANUAL_SIZE (contoh: 1280x720)"
+        fi
+    else
+        out=$(root "dumpsys window displays" | tr -d '\r')
+        dim=$(printf '%s\n' "$out" | grep -oE 'cur=[0-9]+x[0-9]+' | head -1)
+        dim=${dim#cur=}
+        if [ -z "$dim" ]; then
+            out=$(root "wm size" | tr -d '\r')
+            dim=$(printf '%s\n' "$out" | grep -i 'override' | grep -oE '[0-9]+x[0-9]+' | head -1)
+            [ -z "$dim" ] && dim=$(printf '%s\n' "$out" | grep -oE '[0-9]+x[0-9]+' | head -1)
+        fi
+        a=${dim%x*}
+        b=${dim#*x}
+    fi
+    if ! is_uint "$a" || ! is_uint "$b" || [ "$a" -le 0 ] || [ "$b" -le 0 ]; then
+        die "ukuran layar tidak terbaca (coba pakai --size 1280x720)"
+    fi
+    if [ "$ORIENTATION" != "auto" ] && [ "$a" -lt "$b" ]; then
+        SW=$b; SH=$a
+    else
+        SW=$a; SH=$b
+    fi
+}
+
+# Detect installed Roblox clones (same probes as managers/clone_scan.lua).
+detect_clones() {
+    installed=$(
+        {
+            root "pm list packages"
+            root "cmd package list packages"
+        } | tr -d '\r' | sed -n 's/^package://p' | sort -u
+    )
+    [ -n "$installed" ] || die "gagal membaca daftar package (pm list packages kosong)"
+
+    # 1) Package names containing "roblox"
+    cand=$(printf '%s\n' "$installed" | grep -i 'roblox')
+
+    # 2) Optional explicit prefix filter
+    if [ -n "$PREFIX_FILTER" ]; then
+        pref_hits=$(printf '%s\n' "$installed" | awk -v p="$PREFIX_FILTER" '
+            BEGIN { p = tolower(p) }
+            index(tolower($0), p) == 1 { print }
+        ')
+        cand="${cand}
+${pref_hits}"
+    fi
+
+    # 3) Bulk launcher activities containing "roblox" (finds renamed clones like com.apengjers.v3)
+    acts=$(root "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER" | tr -d '\r')
+    if [ -n "$acts" ]; then
+        act_pkgs=$(printf '%s\n' "$acts" | awk '
+            {
+                for (i = 1; i <= NF; i++) {
+                    if (index($i, "/") > 1) {
+                        split($i, a, "/")
+                        if (index(tolower(a[2]), "roblox") > 0) print a[1]
+                    }
+                }
+            }
+        ' | sort -u)
+        if [ -n "$act_pkgs" ]; then
+            # Intersect with installed packages
+            act_valid=$(printf '%s\n' "$act_pkgs" | while IFS= read -r p; do
+                [ -z "$p" ] && continue
+                printf '%s\n' "$installed" | grep -qx "$p" && printf '%s\n' "$p"
+            done)
+            cand="${cand}
+${act_valid}"
+        fi
+    fi
+
+    PKGS=$(printf '%s\n' "$cand" | awk '/^[A-Za-z_][A-Za-z0-9_.]*$/' | sort -u)
+}
+
+# Exact main-process check via /proc/<pid>/cmdline (immune to ps 15-char truncation).
+is_running() {
+    pkg=$1
+    res=$(root "for d in /proc/[0-9]*; do
+        c=\$(tr '\\000' '\\n' < \"\$d/cmdline\" 2>/dev/null | sed -n 1p)
+        if [ \"\$c\" = '$pkg' ]; then echo RUNNING; break; fi
+    done")
+    [ "$res" = "RUNNING" ]
+}
+
+# Stop only the target clone's processes via PID kill (never `am force-stop`).
+stop_clone() {
+    pkg=$1
+    out=$(root_all "
+pkg='$pkg'
+for attempt in 1 2 3 4; do
+    found=0
+    for d in /proc/[0-9]*; do
+        pid=\${d#/proc/}
+        case \"\$pid\" in ''|*[!0-9]*) continue ;; esac
+        c=\$(tr '\\000' '\\n' < \"\$d/cmdline\" 2>/dev/null | sed -n 1p)
+        case \"\$c\" in
+            \"\$pkg\"|\"\$pkg\":*)
+                found=1
+                [ \"\$attempt\" -lt 4 ] && kill -9 \"\$pid\" 2>/dev/null
+                ;;
+        esac
+    done
+    [ \"\$found\" -eq 0 ] && { echo STOPPED; exit 0; }
+    [ \"\$attempt\" -lt 4 ] && sleep 1
+done
+exit 1
+")
+    [ "$out" = "STOPPED" ]
+}
+
+# Read current window bounds from prefs XML. Outputs "L T R B" or empty.
+read_bounds() {
+    pkg=$1
+    file="/data/data/$pkg/shared_prefs/${pkg}_preferences.xml"
+    xml=$(root "cat '$file'")
+    [ -n "$xml" ] || return 1
+    l=$(printf '%s\n' "$xml" | sed -n 's/.*<int name="app_cloner_current_window_left" value="\(-\{0,1\}[0-9][0-9]*\)".*/\1/p' | head -1)
+    t=$(printf '%s\n' "$xml" | sed -n 's/.*<int name="app_cloner_current_window_top" value="\(-\{0,1\}[0-9][0-9]*\)".*/\1/p' | head -1)
+    r=$(printf '%s\n' "$xml" | sed -n 's/.*<int name="app_cloner_current_window_right" value="\(-\{0,1\}[0-9][0-9]*\)".*/\1/p' | head -1)
+    b=$(printf '%s\n' "$xml" | sed -n 's/.*<int name="app_cloner_current_window_bottom" value="\(-\{0,1\}[0-9][0-9]*\)".*/\1/p' | head -1)
+    [ -n "$l" ] && [ -n "$t" ] && [ -n "$r" ] && [ -n "$b" ] || return 1
+    printf '%s %s %s %s\n' "$l" "$t" "$r" "$b"
+}
+
+abs_diff_ok() {
+    d=$(( $1 - $2 ))
+    [ "$d" -lt 0 ] && d=$(( -d ))
+    [ "$d" -le "$TOLERANCE" ]
+}
+
+same_bounds() {
+    abs_diff_ok "$1" "$5" && abs_diff_ok "$2" "$6" && abs_diff_ok "$3" "$7" && abs_diff_ok "$4" "$8"
+}
+
+# Write bounds into prefs XML (and .bak if present) while preserving inode/owner/SELinux.
+write_bounds() {
+    pkg=$1; bl=$2; bt=$3; br=$4; bb=$5
+    file="/data/data/$pkg/shared_prefs/${pkg}_preferences.xml"
+    tmp="/data/local/tmp/rejoin_window_${pkg}.xml"
+    entries="<int name=\"app_cloner_current_window_left\" value=\"$bl\" /><int name=\"app_cloner_current_window_top\" value=\"$bt\" /><int name=\"app_cloner_current_window_right\" value=\"$br\" /><int name=\"app_cloner_current_window_bottom\" value=\"$bb\" />"
+
+    out=$(root_all "
+f='$file'
+t='$tmp'
+d='/data/data/$pkg'
+sp=\"\$d/shared_prefs\"
+if [ ! -f \"\$f\" ]; then
+    [ -d \"\$d\" ] || exit 3
+    own=\$(stat -c '%u:%g' \"\$d\") || exit 6
+    ctx=\$(ls -Zd \"\$d\" 2>/dev/null | awk '{print \$1}')
+    if [ ! -d \"\$sp\" ]; then
+        mkdir \"\$sp\" && chown \"\$own\" \"\$sp\" && chmod 771 \"\$sp\" || exit 6
+    fi
+    printf '%s\\n%s\\n%s\\n' \"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\" '<map>' '</map>' > \"\$f\" || exit 6
+    chown \"\$own\" \"\$f\" && chmod 660 \"\$f\" || exit 6
+    case \"\$ctx\" in *:*) chcon \"\$ctx\" \"\$sp\" \"\$f\" 2>/dev/null ;; esac
+    echo CREATED
+fi
+edit() {
+    sed \
+        -e 's#<int name=\"app_cloner_current_window_left\" value=\"[^\"]*\" */>##g' \
+        -e 's#<int name=\"app_cloner_current_window_top\" value=\"[^\"]*\" */>##g' \
+        -e 's#<int name=\"app_cloner_current_window_right\" value=\"[^\"]*\" */>##g' \
+        -e 's#<int name=\"app_cloner_current_window_bottom\" value=\"[^\"]*\" */>##g' \
+        -e 's#</map>#$entries</map>#' \
+        -e '/^[[:space:]]*\$/d' \
+        \"\$1\" > \"\$t\" || return 4
+    grep -q 'app_cloner_current_window_left' \"\$t\" || { rm -f \"\$t\"; return 5; }
+    cat \"\$t\" > \"\$1\"
+    rc=\$?
+    rm -f \"\$t\"
+    return \$rc
+}
+edit \"\$f\" || exit \$?
+if [ -f \"\$f.bak\" ]; then
+    edit \"\$f.bak\" || exit \$?
+fi
+exit 0
+")
+    rc=$?
+    WRITE_OUT=$out
+    return $rc
+}
+
+# Position label (same as WindowLayout.positionLabel).
+pos_label() {
+    row=$1; col=$2; rows=$3; cols=$4
+    if [ "$rows" -le 2 ] && [ "$cols" -le 2 ]; then
+        v=""; h=""
+        if [ "$rows" -eq 2 ]; then
+            [ "$row" -eq 0 ] && v="atas" || v="bawah"
+        fi
+        if [ "$cols" -eq 2 ]; then
+            [ "$col" -eq 0 ] && h="kiri" || h="kanan"
+        fi
+        if [ -n "$h" ] && [ -n "$v" ]; then
+            printf '%s %s' "$h" "$v"
+        elif [ -n "$h" ]; then
+            printf '%s' "$h"
+        elif [ -n "$v" ]; then
+            printf '%s' "$v"
+        else
+            printf 'penuh'
+        fi
+    else
+        printf 'baris %d kolom %d' $((row + 1)) $((col + 1))
+    fi
+}
+
+# --- Main ---
+
+if [ -z "$PKGS" ]; then
+    detect_clones
+fi
+
+if [ -z "$PKGS" ]; then
+    die "tidak ada clone Roblox yang terdeteksi. Jalankan manual: arrange-window <package1> <package2> ..."
+fi
+
+COUNT=$(printf '%s\n' "$PKGS" | wc -l | tr -d ' ')
+detect_screen
+
+EFF_COLS=$COLS
+if [ "$EFF_COLS" -lt 1 ]; then
+    EFF_COLS=1
+    while [ $((EFF_COLS * EFF_COLS)) -lt "$COUNT" ]; do
+        EFF_COLS=$((EFF_COLS + 1))
+    done
+fi
+ROWS=$(( (COUNT + EFF_COLS - 1) / EFF_COLS ))
+CELL_W=$(( (SW - GAP * (EFF_COLS - 1)) / EFF_COLS ))
+CELL_H=$(( (SH - OFFSET_TOP - GAP * (ROWS - 1)) / ROWS ))
+
+if [ "$CELL_W" -lt 50 ] || [ "$CELL_H" -lt 50 ]; then
+    die "ukuran grid terlalu kecil (${CELL_W}x${CELL_H}) untuk $COUNT clone di layar ${SW}x${SH}"
+fi
+
+EFF_OVERLAP=$OVERLAP
+if [ "$ROWS" -lt 2 ]; then
+    EFF_OVERLAP=0
+elif [ "$EFF_OVERLAP" -gt $((CELL_H / 2)) ]; then
+    EFF_OVERLAP=$((CELL_H / 2))
+fi
+
+printf '\n== Arrange Window (%d clone | layar %dx%d | grid %dx%d | gap %dpx | overlap %dpx)\n' \
+    "$COUNT" "$SW" "$SH" "$EFF_COLS" "$ROWS" "$GAP" "$EFF_OVERLAP"
+
+IDX=0
+OK_COUNT=0
+SKIP_COUNT=0
+FAIL_COUNT=0
+
+# Avoid subshell pipeline so counters persist in POSIX sh.
+TMP_DIR="${TMPDIR:-${PREFIX:-/tmp}/tmp}"
+mkdir -p "$TMP_DIR" 2>/dev/null || TMP_DIR="${HOME:-/tmp}"
+TMP_LIST="$TMP_DIR/arrange_pkgs_$$.txt"
+printf '%s\n' "$PKGS" > "$TMP_LIST"
+
+while IFS= read -r pkg; do
+    [ -z "$pkg" ] && continue
+    IDX=$((IDX + 1))
+    i=$((IDX - 1))
+    col=$((i % EFF_COLS))
+    row=$((i / EFF_COLS))
+    if [ "$EFF_OVERLAP" -gt 0 ]; then
+        row=$((ROWS - 1 - row))
+    fi
+    left=$((col * (CELL_W + GAP)))
+    top=$((OFFSET_TOP + row * (CELL_H + GAP)))
+    right=$((left + CELL_W))
+    bottom=$((top + CELL_H))
+    if [ "$row" -lt $((ROWS - 1)) ]; then
+        bottom=$((bottom + EFF_OVERLAP))
+    fi
+    label=$(pos_label "$row" "$col" "$ROWS" "$EFF_COLS")
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        info "#$IDX $pkg ($label) -> left=$left top=$top right=$right bottom=$bottom"
+        OK_COUNT=$((OK_COUNT + 1))
+        continue
+    fi
+
+    if [ "$DO_VERIFY" -eq 1 ]; then
+        cur=$(read_bounds "$pkg")
+        if [ -z "$cur" ]; then
+            warn "#$IDX $pkg ($label): belum ada data jendela (target: $left,$top,$right,$bottom)"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+        else
+            # shellcheck disable=SC2086
+            set -- $cur
+            if same_bounds "$1" "$2" "$3" "$4" "$left" "$top" "$right" "$bottom"; then
+                ok "#$IDX $pkg ($label): cocok ($1,$2,$3,$4)"
+                OK_COUNT=$((OK_COUNT + 1))
+            else
+                warn "#$IDX $pkg ($label): beda! sekarang=$1,$2,$3,$4 target=$left,$top,$right,$bottom"
+                FAIL_COUNT=$((FAIL_COUNT + 1))
+            fi
+        fi
+        continue
+    fi
+
+    if is_running "$pkg"; then
+        if [ "$DO_STOP" -eq 1 ]; then
+            if ! stop_clone "$pkg"; then
+                warn "#$IDX $pkg: gagal mematikan proses; dilewati agar tidak bentrok"
+                FAIL_COUNT=$((FAIL_COUNT + 1))
+                continue
+            fi
+        else
+            warn "#$IDX $pkg ($label): masih jalan -> dilewati (tutup dulu atau pakai --stop)"
+            SKIP_COUNT=$((SKIP_COUNT + 1))
+            continue
+        fi
+    fi
+
+    write_bounds "$pkg" "$left" "$top" "$right" "$bottom"
+    wrc=$?
+    if [ "$wrc" -ne 0 ]; then
+        case "$wrc" in
+            3) reason="folder data app tidak ditemukan (/data/data/$pkg)" ;;
+            6) reason="gagal membuat file shared_prefs" ;;
+            *) reason="gagal menulis XML (code $wrc)" ;;
+        esac
+        warn "#$IDX $pkg: $reason"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+        continue
+    fi
+
+    stored=$(read_bounds "$pkg")
+    if [ -n "$stored" ]; then
+        # shellcheck disable=SC2086
+        set -- $stored
+        if same_bounds "$1" "$2" "$3" "$4" "$left" "$top" "$right" "$bottom"; then
+            extra=""
+            case "$WRITE_OUT" in *CREATED*) extra=" [prefs baru dibuat]" ;; esac
+            ok "#$IDX $pkg ($label) -> $left,$top,$right,$bottom$extra"
+            OK_COUNT=$((OK_COUNT + 1))
+        else
+            warn "#$IDX $pkg: tulis $left,$top,$right,$bottom tapi terbaca $1,$2,$3,$4"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+        fi
+    else
+        warn "#$IDX $pkg: gagal verifikasi baca ulang"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+done < "$TMP_LIST"
+
+rm -f "$TMP_LIST"
+
+echo
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "Preview selesai ($OK_COUNT clone). Tidak ada file yang diubah."
+elif [ "$DO_VERIFY" -eq 1 ]; then
+    echo "Verifikasi selesai: $OK_COUNT cocok, $FAIL_COUNT belum cocok."
+else
+    echo "Selesai: $OK_COUNT diatur, $SKIP_COUNT dilewati, $FAIL_COUNT gagal."
+    if [ "$SKIP_COUNT" -gt 0 ]; then
+        echo "Tips: jalankan 'arrange-window --stop' untuk menutup clone yg aktif lalu atur otomatis."
+    elif [ "$OK_COUNT" -gt 0 ]; then
+        echo "Buka ulang clone dari rejoin lu, jendela otomatis terbuka sesuai grid."
+    fi
+fi
+
+[ "$FAIL_COUNT" -eq 0 ]

@@ -2,6 +2,10 @@
 
 ## Unreleased / Bug fixes
 
+- **Installer & Script Standalone Arrange Window (`install_window.sh` & `arrange_window.sh`)**:
+  - Tersedia installer 1 baris via `curl` khusus fitur atur grid jendela floating App Cloner tanpa meng-install engine rejoin penuh, Lua, Git, SQLite, maupun Termux:Boot.
+  - Memasang perintah `arrange-window` ke `$PREFIX/bin/arrange-window` (pure POSIX shell + root) dengan deteksi clone Roblox otomatis, rumus grid & overlap yang sama seperti `managers/window_layout.lua`, read-back verification, serta opsi `--stop` (kill PID aman tanpa `am force-stop`), `--preview`, `--verify`, `--setup-device`, dan `--uninstall`.
+
 - **Perbaikan Deteksi Username & Validasi Settle Saat Login Check**:
   - Token `.ROBLOSECURITY` di-extract langsung via SQLite WebView reader `Auth.readToken` dan verifikasi API curl dijalankan di environment Termux dengan User-Agent agar tidak terblokir Cloudflare. Fallback XML Android `shared_prefs` kini membaca tag `<string name="userName">`.
   - Clone yang sudah login (`loggedIn == true`) tetapi username-nya belum terbaca tetap membuka game secara normal dan menggunakan jeda `launchSettleDelay` (bukan timeout 240s dan tidak lagi keliru dianggap unlogged).

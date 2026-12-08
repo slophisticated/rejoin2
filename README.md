@@ -75,6 +75,19 @@ sekarang menyertakan perintah cek dan coba ulang; lihat juga [panduan cek volume
 
 Perintah yang sama aman dijalankan ulang kapan saja. Setelah install, **tidak perlu `git pull` lagi**: setiap boot, Rejoin update sendiri dari GitHub, lalu langsung jalan.
 
+### 🪟 Install Arrange Window Saja (Tanpa Full Rejoin)
+
+Kalau cuma mau fitur atur jendela floating App Cloner (tanpa engine/monitor rejoin):
+```sh
+curl -sL https://raw.githubusercontent.com/slophisticated/rejoin2/main/install_window.sh | sh
+```
+Perintah ini cuma memasang script `arrange-window` ke `$PREFIX/bin/arrange-window` (tanpa install Lua/Git/SQLite dan tanpa mengubah config rejoin lain). Cara pakai:
+- `arrange-window` — deteksi otomatis semua clone Roblox dan atur grid (clone yang lagi jalan dilewati)
+- `arrange-window --stop` — tutup clone yang aktif (kill PID aman, bukan force-stop) lalu atur grid
+- `arrange-window --preview` — cek daftar clone dan koordinat grid tanpa menulis file
+- `arrange-window --setup-device` — aktifkan freeform, resizable, dan smallest width 600dp
+- `arrange-window --help` — lihat semua opsi (`--cols`, `--gap`, `--overlap`, `--prefix`, `--verify`, `--uninstall`)
+
 ---
 
 ## Fitur
