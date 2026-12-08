@@ -25,6 +25,8 @@ DO_VERIFY=0
 DO_SETUP_DEVICE=0
 DO_UNINSTALL=0
 OPEN_BROWSER=0
+WATCH_BROWSER=0
+WATCH_INTERVAL=15
 BROWSER_PKG=""
 BROWSER_URL=""
 TOLERANCE=10
@@ -55,6 +57,7 @@ Opsi:
   --size WxH             Paksa ukuran layar manual, mis. 1280x720
   --prefix PREFIX        Tambahan filter prefix package, mis. com.apengjers.
   --open-browser         Sekalian buka browser dalam mode floating window (freeform)
+  --watch-browser        Jaga browser floating tetap terbuka (auto buka ulang kalau ketutup)
   --browser PKG          Package browser spesifik (default: deteksi otomatis)
   --browser-url URL      URL yang dibuka di browser (opsional, otomatis aktifkan --open-browser)
   --preview, --dry-run   Lihat hasil deteksi & koordinat grid tanpa menulis file
@@ -67,6 +70,7 @@ Contoh:
   arrange-window
   arrange-window --stop
   arrange-window --slots 4 --stop --open-browser
+  arrange-window --slots 4 --watch-browser
   arrange-window --cols 4 --stop --open-browser
   arrange-window --slots 4 --open-browser --browser-url https://google.com
   arrange-window --preview
@@ -128,6 +132,11 @@ while [ $# -gt 0 ]; do
             ;;
         --open-browser)
             OPEN_BROWSER=1
+            shift
+            ;;
+        --watch-browser)
+            OPEN_BROWSER=1
+            WATCH_BROWSER=1
             shift
             ;;
         --browser)
@@ -609,13 +618,21 @@ if [ -z "$PKGS" ]; then
 fi
 
 if [ -z "$PKGS" ]; then
-    die "tidak ada clone Roblox yang terdeteksi. Jalankan manual: arrange-window <package1> <package2> ..."
+    if [ "$OPEN_BROWSER" -eq 1 ]; then
+        warn "tidak ada clone Roblox yang terdeteksi; lanjut buka browser floating saja"
+        COUNT=0
+    else
+        die "tidak ada clone Roblox yang terdeteksi. Jalankan manual: arrange-window <package1> <package2> ..."
+    fi
+else
+    COUNT=$(printf '%s\n' "$PKGS" | wc -l | tr -d ' ')
 fi
-
-COUNT=$(printf '%s\n' "$PKGS" | wc -l | tr -d ' ')
 GRID_COUNT=$COUNT
 if [ "$SLOTS" -gt "$GRID_COUNT" ]; then
     GRID_COUNT=$SLOTS
+fi
+if [ "$GRID_COUNT" -lt 1 ]; then
+    GRID_COUNT=1
 fi
 detect_screen
 
@@ -769,6 +786,19 @@ if [ "$OPEN_BROWSER" -eq 1 ] && [ "$DO_VERIFY" -eq 0 ]; then
     fi
     blabel=$(pos_label "$brow" "$bcol" "$ROWS" "$EFF_COLS")
     open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+
+    if [ "$WATCH_BROWSER" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ -n "$BROWSER_PKG" ]; then
+        echo
+        echo "Monitor browser floating aktif ($BROWSER_PKG, cek tiap ${WATCH_INTERVAL} dtk). Tekan Ctrl+C untuk berhenti."
+        while true; do
+            stty isig 2>/dev/null
+            sleep "$WATCH_INTERVAL"
+            if ! is_running "$BROWSER_PKG"; then
+                warn "Browser $BROWSER_PKG ketutup -> buka ulang floating..."
+                open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+            fi
+        done
+    fi
 fi
 
 echo

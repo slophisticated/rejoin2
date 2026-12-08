@@ -57,27 +57,26 @@ else
     die "gagal mengunduh $RAW_URL (cek koneksi internet / GitHub)"
 fi
 
-step "3/3 Terapkan arrange-window"
+step "3/3 Terapkan arrange-window & buka browser floating"
 if [ "$ROOT_OK" -eq 1 ]; then
     if [ "${SETUP_DEVICE:-0}" = 1 ]; then
         "$TARGET" --setup-device </dev/null
     fi
-    if [ "${AUTO_STOP:-0}" = 1 ]; then
-        "$TARGET" --stop </dev/null
-    else
-        "$TARGET" </dev/null
-    fi
+    set -- --slots "${SLOTS:-4}" --open-browser
+    [ "${AUTO_STOP:-0}" = 1 ] && set -- "$@" --stop
+    [ -n "${BROWSER:-}" ] && set -- "$@" --browser "$BROWSER"
+    [ -n "${BROWSER_URL:-}" ] && set -- "$@" --browser-url "$BROWSER_URL"
+    "$TARGET" "$@" </dev/null
 else
     warn "dilewati karena root belum aktif"
 fi
 
 echo
 echo "SELESAI! Perintah 'arrange-window' sudah bisa dipakai kapan saja dari Termux:"
-echo "  arrange-window                            -> atur posisi semua clone (yang lagi mati)"
-echo "  arrange-window --stop                     -> tutup clone yg aktif lalu atur posisinya"
 echo "  arrange-window --slots 4 --stop --open-browser -> ukuran 4 kotak (2x2) + buka browser floating"
+echo "  arrange-window --slots 4 --watch-browser       -> jaga browser floating tetap kebuka (auto buka ulang)"
 echo "  arrange-window --cols 4 --stop --open-browser  -> ukuran 4 kolom (1x4) + buka browser floating"
-echo "  arrange-window --preview                  -> lihat grid tanpa ubah apa-apa"
-echo "  arrange-window --setup-device             -> aktifkan freeform, resizable & 600dp"
-echo "  arrange-window --help                     -> lihat semua opsi (kolom, gap, overlap, dll)"
-echo "  arrange-window --uninstall                -> hapus arrange-window"
+echo "  arrange-window --preview                       -> lihat grid tanpa ubah apa-apa"
+echo "  arrange-window --setup-device                  -> aktifkan freeform, resizable & 600dp"
+echo "  arrange-window --help                          -> lihat semua opsi"
+echo "  arrange-window --uninstall                     -> hapus arrange-window"
