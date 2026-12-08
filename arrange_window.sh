@@ -419,14 +419,21 @@ detect_clones() {
 ${pref_hits}"
     fi
 
-    # 3) Bulk launcher activities containing "roblox" (finds renamed clones like com.apengjers.v3)
-    acts=$(root "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER" | tr -d '\r')
+    # 3) Bulk launcher activities containing "roblox" (finds renamed clones like com.apengjers.v3).
+    # Try `cmd package query-activities` (Android 11+) and `dumpsys package r` (works on Android 10).
+    acts=$(
+        {
+            root "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+            root "dumpsys package r"
+        } | tr -d '\r'
+    )
     if [ -n "$acts" ]; then
         act_pkgs=$(printf '%s\n' "$acts" | awk '
             {
                 for (i = 1; i <= NF; i++) {
                     if (index($i, "/") > 1) {
                         split($i, a, "/")
+                        gsub(/^[^A-Za-z0-9_.]+/, "", a[1])
                         if (index(tolower(a[2]), "roblox") > 0) print a[1]
                     }
                 }
@@ -443,7 +450,21 @@ ${act_valid}"
         fi
     fi
 
+    # 4) Fallback: resolve third-party packages individually (fast because -3 only lists user apps)
     PKGS=$(printf '%s\n' "$cand" | awk '/^[A-Za-z_][A-Za-z0-9_.]*$/' | sort -u)
+    if [ -z "$PKGS" ]; then
+        third_party=$(root "pm list packages -3" | tr -d '\r' | sed -n 's/^package://p' | sort -u)
+        if [ -n "$third_party" ]; then
+            tp_hits=$(printf '%s\n' "$third_party" | while IFS= read -r p; do
+                [ -z "$p" ] && continue
+                comp=$(root "cmd package resolve-activity --brief '$p'" | tr -d '\r' | tail -1)
+                case "$(printf '%s' "$comp" | tr 'A-Z' 'a-z')" in
+                    *roblox*) printf '%s\n' "$p" ;;
+                esac
+            done)
+            PKGS=$(printf '%s\n' "$tp_hits" | awk '/^[A-Za-z_][A-Za-z0-9_.]*$/' | sort -u)
+        fi
+    fi
 }
 
 # Exact main-process check via /proc/<pid>/cmdline (immune to ps 15-char truncation).
@@ -707,17 +728,50 @@ open_browser_floating() {
 
         if [ -n "$BROWSER_URL" ]; then
             safe_url=$(printf '%s' "$BROWSER_URL" | sed "s/'/'\\\\''/g")
-            cmd="am start -a android.intent.action.VIEW -d '$safe_url' -p '$BROWSER_PKG'"
-        else
-            cmd="am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p '$BROWSER_PKG'"
+            out=$(root_all "am start -a android.intent.action.VIEW -d '$safe_url' -p '$BROWSER_PKG'")
+            if ! printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure|Activity not started|unable to resolve'; then
+                ok "Browser App Cloner dibuka: $BROWSER_PKG [$BROWSER_URL]"
+                return 0
+            fi
         fi
-        out=$(root_all "$cmd")
-        if printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure'; then
-            warn "Gagal membuka browser $BROWSER_PKG: $out"
-            return 1
+
+        # 1) Try standard MAIN/LAUNCHER intent
+        out=$(root_all "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p '$BROWSER_PKG'")
+        if ! printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure|Activity not started|unable to resolve'; then
+            ok "Browser App Cloner dibuka: $BROWSER_PKG"
+            return 0
         fi
-        ok "Browser App Cloner dibuka: $BROWSER_PKG${BROWSER_URL:+ [$BROWSER_URL]}"
-        return 0
+
+        # 2) Fallback: monkey launcher (works reliably for App Cloner packages)
+        out=$(root_all "monkey -p '$BROWSER_PKG' -c android.intent.category.LAUNCHER 1")
+        if printf '%s\n' "$out" | grep -q 'Events injected'; then
+            ok "Browser App Cloner dibuka: $BROWSER_PKG"
+            return 0
+        fi
+
+        # 3) Fallback: resolve launchable component and start explicitly
+        comp=$(root "cmd package resolve-activity --brief '$BROWSER_PKG'" | tr -d '\r' | awk '/\//{c=$0} END{print c}')
+        if [ -n "$comp" ]; then
+            out=$(root_all "am start -n '$comp'")
+            if ! printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure|Activity not started|unable to resolve'; then
+                ok "Browser App Cloner dibuka: $BROWSER_PKG ($comp)"
+                return 0
+            fi
+        fi
+
+        # 4) Fallback for Via clones: explicit mark.via.Shell activity
+        case "$BROWSER_PKG" in
+            *via*)
+                out=$(root_all "am start -n '$BROWSER_PKG/mark.via.Shell'")
+                if ! printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure|Activity not started|unable to resolve'; then
+                    ok "Browser App Cloner dibuka: $BROWSER_PKG (mark.via.Shell)"
+                    return 0
+                fi
+                ;;
+        esac
+
+        warn "Gagal membuka browser $BROWSER_PKG: $out"
+        return 1
     fi
 
     if [ -n "$BROWSER_URL" ]; then
