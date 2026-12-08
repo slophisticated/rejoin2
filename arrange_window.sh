@@ -228,6 +228,11 @@ if [ "$DO_UNINSTALL" -eq 1 ]; then
     else
         info "arrange-window sudah tidak ada."
     fi
+    BOOT_FILE="${HOME:-/data/data/com.termux/files/home}/.termux/boot/start-arrange-window.sh"
+    if [ -f "$BOOT_FILE" ]; then
+        rm -f "$BOOT_FILE" && ok "dihapus: $BOOT_FILE"
+    fi
+    rm -f "${HOME:-/data/data/com.termux/files/home}/.arrange-window-boot.log" 2>/dev/null
     exit 0
 fi
 
@@ -236,30 +241,56 @@ if ! root "id" | grep -q 'uid=0'; then
     die "root belum aktif. Buka Magisk/KernelSU -> Superuser -> izinkan Termux, lalu ulangi."
 fi
 
-# Optional device setup for floating windows (freeform, resizable, smallest width 600dp).
+# Device tweaks for floating windows + lighter/quiet cloud phone (same as device_setup.sh).
 setup_device_window() {
-    printf '\n== Setting device untuk floating window\n'
-    set_global() {
-        key=$1; want=$2; label=$3
-        have=$(root "settings get global $key" | tr -d '\r')
+    printf '\n== Setting device (animasi, freeform, 600dp, izin background, mode sunyi)\n'
+    set_ns() {
+        ns=$1; key=$2; want=$3; label=$4
+        have=$(root "settings get $ns $key" | tr -d '\r')
         if [ "$have" = "$want" ]; then
             ok "$label (sudah)"
             return
         fi
-        root "settings put global $key $want" >/dev/null
-        have=$(root "settings get global $key" | tr -d '\r')
+        root "settings put $ns $key $want" >/dev/null
+        have=$(root "settings get $ns $key" | tr -d '\r')
         if [ "$have" = "$want" ]; then
             ok "$label"
         else
             warn "$label gagal di-set (sekarang: ${have:-kosong})"
         fi
     }
-    set_global development_settings_enabled 1 "Developer options aktif"
-    set_global force_allow_on_external 1 "Force allow apps on external"
-    set_global force_resizable_activities 1 "Force activities to be resizable"
-    set_global enable_freeform_support 1 "Enable freeform windows"
-    set_global enable_non_resizable_multi_window 1 "Enable non-resizable in multi-window"
 
+    # 1. Animations off
+    set_ns global window_animation_scale 0 "animasi jendela mati"
+    set_ns global transition_animation_scale 0 "animasi transisi mati"
+    set_ns global animator_duration_scale 0 "animasi durasi mati"
+
+    # 2. Developer options (freeform / resizable / external)
+    set_ns global development_settings_enabled 1 "Developer options aktif"
+    set_ns global force_allow_on_external 1 "Force allow apps on external"
+    set_ns global force_resizable_activities 1 "Force activities to be resizable"
+    set_ns global enable_freeform_support 1 "Enable freeform windows"
+    set_ns global enable_non_resizable_multi_window 1 "Enable non-resizable in multi-window"
+
+    # 3. Termux background permission & battery whitelist
+    bg_installed=$(root "pm list packages" | tr -d '\r')
+    for bp in com.termux com.termux.boot com.termux.api; do
+        printf '%s\n' "$bg_installed" | grep -qx "package:$bp" || continue
+        root "cmd appops set $bp RUN_IN_BACKGROUND allow" >/dev/null
+        root "cmd appops set $bp RUN_ANY_IN_BACKGROUND allow" >/dev/null
+        if root "dumpsys deviceidle whitelist" | grep -q ",$bp,"; then
+            ok "$bp boleh jalan di background (sudah)"
+        else
+            root "dumpsys deviceidle whitelist +$bp" >/dev/null
+            if root "dumpsys deviceidle whitelist" | grep -q ",$bp,"; then
+                ok "$bp boleh jalan di background"
+            else
+                warn "$bp gagal dikecualikan dari optimasi baterai"
+            fi
+        fi
+    done
+
+    # 4. Smallest width 600dp
     TARGET_SW=${SMALLEST_WIDTH:-600}
     if ! is_uint "$TARGET_SW" || [ "$TARGET_SW" -lt 320 ] || [ "$TARGET_SW" -gt 1600 ]; then
         TARGET_SW=600
@@ -289,6 +320,41 @@ setup_device_window() {
     else
         warn "ukuran layar tidak terbaca; smallest width dilewati"
     fi
+
+    # 5. Quiet / lighter device (volumes 0, sounds/haptics/heads-up/rotate/location/scans off)
+    if root "command -v media" | grep -q media; then
+        vtool="media"
+    else
+        vtool="cmd media_session"
+    fi
+    for vspec in "3:volume media/game" "2:volume dering" "5:volume notifikasi" "1:volume sistem" "4:volume alarm"; do
+        vstream=${vspec%%:*}
+        vlabel=${vspec#*:}
+        vhave=$(root "$vtool volume --stream $vstream --get" | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+$')
+        if [ "$vhave" = "0" ]; then
+            ok "Suara: $vlabel 0 (sudah)"
+        else
+            root "$vtool volume --stream $vstream --set 0" >/dev/null
+            vhave=$(root "$vtool volume --stream $vstream --get" | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+$')
+            if [ "$vhave" = "0" ]; then
+                ok "Suara: $vlabel 0"
+            else
+                warn "Suara: $vlabel 0 belum berhasil (sekarang: ${vhave:-tidak terbaca}); lanjut"
+            fi
+        fi
+    done
+
+    set_ns system sound_effects_enabled 0 "suara sentuh mati"
+    set_ns system haptic_feedback_enabled 0 "getar sentuh mati"
+    set_ns system lockscreen_sounds_enabled 0 "suara kunci layar mati"
+    set_ns system dtmf_tone 0 "nada tombol dial mati"
+    set_ns global charging_sounds_enabled 0 "suara charging mati"
+    set_ns global heads_up_notifications_enabled 0 "notif pop-up (heads-up) mati"
+    set_ns system accelerometer_rotation 0 "auto-rotate mati"
+    set_ns secure location_mode 0 "lokasi mati"
+    set_ns global wifi_scan_always_enabled 0 "scan Wi-Fi di background mati"
+    set_ns global ble_scan_always_enabled 0 "scan Bluetooth di background mati"
+
     info "Reboot sekali supaya freeform & resizable aktif."
 }
 

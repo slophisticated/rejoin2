@@ -3,8 +3,9 @@
 ## Unreleased / Bug fixes
 
 - **Installer & Script Standalone Arrange Window (`install_window.sh` & `arrange_window.sh`)**:
-  - Tersedia installer 1 baris via `curl` khusus fitur atur grid jendela floating App Cloner tanpa meng-install engine rejoin penuh, Lua, Git, SQLite, maupun Termux:Boot.
-  - Memasang perintah `arrange-window` ke `$PREFIX/bin/arrange-window` (pure POSIX shell + root) dengan deteksi clone Roblox otomatis, rumus grid & overlap yang sama seperti `managers/window_layout.lua`, read-back verification, serta opsi `--stop` (kill PID aman tanpa `am force-stop`), `--slots N` (hitung ukuran grid untuk N slot meski clone lebih sedikit), `--open-browser` / `--browser` / `--browser-url` (buka browser floating freeform & snap ke slot kosong), `--preview`, `--verify`, `--setup-device`, dan `--uninstall`.
+  - Tersedia installer 1 baris via `curl` khusus fitur atur grid jendela floating App Cloner tanpa meng-install engine rejoin penuh, Lua, Git, maupun SQLite.
+  - Otomatis menerapkan setting device lengkap (animasi mati, freeform/resizable, smallest width 600dp, izin background Termux, volume & mode sunyi), mengatur grid `--slots 4` (2x2), langsung membuka browser Via App Cloner (`mark.via.gq`) di slot kosong berikutnya, serta memasang script boot terpisah (`~/.termux/boot/start-arrange-window.sh`) agar Via otomatis terbuka saat reboot.
+  - Memasang perintah `arrange-window` ke `$PREFIX/bin/arrange-window` (pure POSIX shell + root) dengan deteksi clone Roblox & Via otomatis, read-back verification, serta opsi `--stop`, `--slots N`, `--cols N`, `--open-browser`, `--watch-browser`, `--preview`, `--verify`, `--setup-device`, dan `--uninstall`.
 
 - **Perbaikan Deteksi Username & Validasi Settle Saat Login Check**:
   - Token `.ROBLOSECURITY` di-extract langsung via SQLite WebView reader `Auth.readToken` dan verifikasi API curl dijalankan di environment Termux dengan User-Agent agar tidak terblokir Cloudflare. Fallback XML Android `shared_prefs` kini membaca tag `<string name="userName">`.
