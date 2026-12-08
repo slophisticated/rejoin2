@@ -77,18 +77,28 @@ Perintah yang sama aman dijalankan ulang kapan saja. Setelah install, **tidak pe
 
 ### 🪟 Install Arrange Window Saja (Tanpa Full Rejoin)
 
-Kalau cuma mau fitur atur jendela floating App Cloner (tanpa engine/monitor rejoin):
+Kalau sudah pakai rejoin lain dan cuma mau ambil fitur **arrange window + device setup + auto-buka Via pas boot** (tanpa install Lua/Git/SQLite dan tanpa bentrok sama script boot rejoin lain):
+
+**Rekomendasi pertama kali install (1 perintah, langsung lengkap):**
 ```sh
 curl -sL https://raw.githubusercontent.com/slophisticated/rejoin2/main/install_window.sh | sh
 ```
-Perintah ini cuma memasang script `arrange-window` ke `$PREFIX/bin/arrange-window` (tanpa install Lua/Git/SQLite dan tanpa mengubah config rejoin lain). Cara pakai:
-- `arrange-window` — deteksi otomatis semua clone Roblox dan atur grid (clone yang lagi jalan dilewati)
-- `arrange-window --stop` — tutup clone yang aktif (kill PID aman, bukan force-stop) lalu atur grid
-- `arrange-window --slots 4 --stop --open-browser` — ukuran grid 4 kotak (2x2) meski clone cuma 2 + sekalian buka browser floating di slot kosong berikutnya
+*(Kalau clone Roblox sedang terbuka dan mau langsung ditutup & diatur saat itu juga, pakai `... | AUTO_STOP=1 sh`.)*
+
+Perintah di atas otomatis mengerjakan 5 langkah:
+1. Cek `curl` & root
+2. Pasang perintah `arrange-window` ke `$PREFIX/bin/arrange-window`
+3. Setting device lengkap (animasi mati, freeform/resizable, **smallest width 600dp**, izin background Termux, volume & mode sunyi) + atur grid `--slots 4` (2x2) + langsung buka browser **Via App Cloner (`mark.via.gq`)** di slot #3
+4. Pasang script boot terpisah di `~/.termux/boot/start-arrange-window.sh` (log: `~/.arrange-window-boot.log`)
+5. Aktivasi **Termux:Boot** — setelah selesai, **reboot sekali** supaya freeform/resizable aktif dan Via otomatis kebuka tiap boot
+
+**Perintah lanjutan (opsional, bisa dipakai kapan saja di Termux):**
+- `arrange-window --slots 4 --stop --open-browser` — tutup clone aktif (kill PID aman, bukan force-stop), atur grid 4 kotak (2x2), dan buka Via floating
+- `arrange-window --slots 4 --watch-browser` — jaga browser floating tetap kebuka (auto buka ulang tiap 15 dtk kalau ketutup)
 - `arrange-window --cols 4 --stop --open-browser` — ukuran grid 4 kolom sejajar (1x4) + buka browser floating
-- `arrange-window --preview` — cek daftar clone dan koordinat grid tanpa menulis file
-- `arrange-window --setup-device` — aktifkan freeform, resizable, dan smallest width 600dp
-- `arrange-window --help` — lihat semua opsi (`--slots`, `--cols`, `--gap`, `--overlap`, `--browser`, `--browser-url`, `--prefix`, `--verify`, `--uninstall`)
+- `arrange-window --preview` — cek daftar clone & koordinat grid tanpa mengubah file apa pun
+- `arrange-window --setup-device` — jalankan ulang setting device (600dp, animasi mati, mode sunyi)
+- `arrange-window --uninstall` — hapus `arrange-window` beserta script boot-nya
 
 ---
 
