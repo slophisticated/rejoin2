@@ -515,11 +515,46 @@ pos_label() {
     fi
 }
 
-# Detect an installed browser package (default handler first, then common browsers).
+# Detect an installed browser package (App Cloner Via clones like mark.via.gq first,
+# then default handler, then common browsers).
 detect_browser() {
     if [ -n "$BROWSER_PKG" ]; then
         return 0
     fi
+    inst=$(
+        {
+            root "pm list packages"
+            root "cmd package list packages"
+        } | tr -d '\r' | sed -n 's/^package://p' | sort -u
+    )
+
+    # 1) Prioritize Via / App Cloner Via clones (e.g. mark.via.gq, mark.via.gp, mark.via)
+    for b in mark.via.gq mark.via.gp mark.via; do
+        if printf '%s\n' "$inst" | grep -qx "$b"; then
+            BROWSER_PKG=$b
+            return 0
+        fi
+    done
+    # Any other renamed Via clone (activity contains mark.via)
+    via_act=$(root "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER" | tr -d '\r' | awk '
+        {
+            for (i = 1; i <= NF; i++) {
+                if (index($i, "/") > 1) {
+                    split($i, a, "/")
+                    if (index(tolower(a[2]), "mark.via") > 0) {
+                        print a[1]
+                        exit
+                    }
+                }
+            }
+        }
+    ')
+    if [ -n "$via_act" ] && valid_pkg "$via_act" && printf '%s\n' "$inst" | grep -qx "$via_act"; then
+        BROWSER_PKG=$via_act
+        return 0
+    fi
+
+    # 2) Default Android browser handler
     res=$(root "cmd package resolve-activity --brief -a android.intent.action.VIEW -d https://example.com" | tr -d '\r')
     cand=$(printf '%s\n' "$res" | awk '
         {
@@ -539,16 +574,10 @@ detect_browser() {
         return 0
     fi
 
-    inst=$(
-        {
-            root "pm list packages"
-            root "cmd package list packages"
-        } | tr -d '\r' | sed -n 's/^package://p' | sort -u
-    )
-    for b in com.android.chrome com.kiwibrowser.browser mark.via.gp mark.via \
-             com.brave.browser org.mozilla.firefox com.opera.browser \
-             com.opera.mini.native com.microsoft.emmx com.android.browser \
-             org.chromium.webview_shell; do
+    # 3) Common browsers fallback
+    for b in com.android.chrome com.kiwibrowser.browser com.brave.browser \
+             org.mozilla.firefox com.opera.browser com.opera.mini.native \
+             com.microsoft.emmx com.android.browser org.chromium.webview_shell; do
         if printf '%s\n' "$inst" | grep -qx "$b"; then
             BROWSER_PKG=$b
             return 0
@@ -557,16 +586,71 @@ detect_browser() {
     return 1
 }
 
-# Open browser in Android freeform floating window mode (--windowingMode 5) and
-# best-effort resize its task to the next free grid slot.
+# Check whether a package is an App Cloner build (stores floating bounds in shared_prefs).
+is_app_cloner_pkg() {
+    pkg=$1
+    case "$pkg" in
+        mark.via.gq) return 0 ;;
+    esac
+    # Check if App Cloner provider or prefs exist for this package
+    dump=$(root "dumpsys package '$pkg'" | tr -d '\r')
+    if printf '%s\n' "$dump" | grep -q 'com\.applisto\.appcloner'; then
+        return 0
+    fi
+    return 1
+}
+
+# Open browser in floating mode. For App Cloner browsers (e.g. Via mark.via.gq), write
+# app_cloner_current_window_* into its shared_prefs and launch normally so App Cloner
+# opens the floating window at the exact grid slot. For standard browsers, use Android
+# freeform mode (--windowingMode 5) + best-effort task resize.
 open_browser_floating() {
     bl=$1; bt=$2; br=$3; bb=$4; blabel=$5
     if ! detect_browser; then
         warn "Browser tidak terdeteksi otomatis. Tentukan manual: --browser <package>"
         return 1
     fi
+
+    cloner_browser=0
+    if is_app_cloner_pkg "$BROWSER_PKG"; then
+        cloner_browser=1
+    fi
+
     if [ "$DRY_RUN" -eq 1 ]; then
-        info "Browser floating: $BROWSER_PKG ($blabel) -> left=$bl top=$bt right=$br bottom=$bb${BROWSER_URL:+ [$BROWSER_URL]}"
+        if [ "$cloner_browser" -eq 1 ]; then
+            info "Browser App Cloner: $BROWSER_PKG ($blabel) -> left=$bl top=$bt right=$br bottom=$bb${BROWSER_URL:+ [$BROWSER_URL]}"
+        else
+            info "Browser floating: $BROWSER_PKG ($blabel) -> left=$bl top=$bt right=$br bottom=$bb${BROWSER_URL:+ [$BROWSER_URL]}"
+        fi
+        return 0
+    fi
+
+    if [ "$cloner_browser" -eq 1 ]; then
+        if is_running "$BROWSER_PKG"; then
+            if ! stop_clone "$BROWSER_PKG"; then
+                warn "Browser $BROWSER_PKG masih jalan dan gagal ditutup; lanjut buka tanpa ubah posisi"
+            fi
+        fi
+        if ! is_running "$BROWSER_PKG"; then
+            if write_bounds "$BROWSER_PKG" "$bl" "$bt" "$br" "$bb"; then
+                ok "Posisi browser diatur: $BROWSER_PKG ($blabel -> $bl,$bt,$br,$bb)"
+            else
+                warn "Gagal menulis posisi App Cloner untuk $BROWSER_PKG (tetap dibuka)"
+            fi
+        fi
+
+        if [ -n "$BROWSER_URL" ]; then
+            safe_url=$(printf '%s' "$BROWSER_URL" | sed "s/'/'\\\\''/g")
+            cmd="am start -a android.intent.action.VIEW -d '$safe_url' -p '$BROWSER_PKG'"
+        else
+            cmd="am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p '$BROWSER_PKG'"
+        fi
+        out=$(root_all "$cmd")
+        if printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure'; then
+            warn "Gagal membuka browser $BROWSER_PKG: $out"
+            return 1
+        fi
+        ok "Browser App Cloner dibuka: $BROWSER_PKG${BROWSER_URL:+ [$BROWSER_URL]}"
         return 0
     fi
 
