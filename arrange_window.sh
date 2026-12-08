@@ -26,6 +26,7 @@ DO_SETUP_DEVICE=0
 DO_UNINSTALL=0
 OPEN_BROWSER=0
 WATCH_BROWSER=0
+WATCH_ONLY=0
 WATCH_INTERVAL=15
 BROWSER_PKG=""
 BROWSER_URL=""
@@ -139,6 +140,12 @@ while [ $# -gt 0 ]; do
             WATCH_BROWSER=1
             shift
             ;;
+        --watch-only)
+            OPEN_BROWSER=1
+            WATCH_BROWSER=1
+            WATCH_ONLY=1
+            shift
+            ;;
         --browser)
             [ $# -ge 2 ] || die "--browser butuh nama package (mis. com.android.chrome)"
             valid_pkg "$2" || die "nama package browser tidak valid: $2"
@@ -227,6 +234,12 @@ if [ "$DO_UNINSTALL" -eq 1 ]; then
         rm -f "$SELF_PATH" && ok "dihapus: $SELF_PATH" || die "gagal menghapus $SELF_PATH"
     else
         info "arrange-window sudah tidak ada."
+    fi
+    WATCH_PID_FILE="${HOME:-/data/data/com.termux/files/home}/.arrange-window-watch.pid"
+    if [ -f "$WATCH_PID_FILE" ]; then
+        old_pid=$(cat "$WATCH_PID_FILE" 2>/dev/null)
+        is_uint "$old_pid" && kill "$old_pid" 2>/dev/null && ok "monitor browser dihentikan (PID $old_pid)"
+        rm -f "$WATCH_PID_FILE"
     fi
     BOOT_FILE="${HOME:-/data/data/com.termux/files/home}/.termux/boot/start-arrange-window.sh"
     if [ -f "$BOOT_FILE" ]; then
@@ -351,6 +364,7 @@ setup_device_window() {
     set_ns global charging_sounds_enabled 0 "suara charging mati"
     set_ns global heads_up_notifications_enabled 0 "notif pop-up (heads-up) mati"
     set_ns system accelerometer_rotation 0 "auto-rotate mati"
+    set_ns system user_rotation 1 "orientasi layar kunci landscape"
     set_ns secure location_mode 0 "lokasi mati"
     set_ns global wifi_scan_always_enabled 0 "scan Wi-Fi di background mati"
     set_ns global ble_scan_always_enabled 0 "scan Bluetooth di background mati"
@@ -989,11 +1003,27 @@ if [ "$OPEN_BROWSER" -eq 1 ] && [ "$DO_VERIFY" -eq 0 ]; then
         bbottom=$((bbottom + EFF_OVERLAP))
     fi
     blabel=$(pos_label "$brow" "$bcol" "$ROWS" "$EFF_COLS")
-    open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+    if [ "$WATCH_ONLY" -eq 1 ]; then
+        detect_browser
+        if [ -n "$BROWSER_PKG" ] && ! is_running "$BROWSER_PKG"; then
+            open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+        fi
+    else
+        open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+    fi
 
     if [ "$WATCH_BROWSER" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ -n "$BROWSER_PKG" ]; then
+        WATCH_PID_FILE="${HOME:-/data/data/com.termux/files/home}/.arrange-window-watch.pid"
+        if [ -f "$WATCH_PID_FILE" ]; then
+            old_pid=$(cat "$WATCH_PID_FILE" 2>/dev/null)
+            if is_uint "$old_pid" && [ "$old_pid" != "$$" ]; then
+                kill "$old_pid" 2>/dev/null
+            fi
+        fi
+        echo "$$" > "$WATCH_PID_FILE"
+        trap 'rm -f "$WATCH_PID_FILE"; exit 0' INT TERM EXIT
         echo
-        echo "Monitor browser floating aktif ($BROWSER_PKG, cek tiap ${WATCH_INTERVAL} dtk). Tekan Ctrl+C untuk berhenti."
+        echo "Monitor browser floating aktif ($BROWSER_PKG, PID $$, cek tiap ${WATCH_INTERVAL} dtk). Tekan Ctrl+C untuk berhenti."
         while true; do
             stty isig 2>/dev/null
             sleep "$WATCH_INTERVAL"
