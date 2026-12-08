@@ -84,9 +84,11 @@ curl -sL https://raw.githubusercontent.com/slophisticated/rejoin2/main/install_w
 Perintah ini cuma memasang script `arrange-window` ke `$PREFIX/bin/arrange-window` (tanpa install Lua/Git/SQLite dan tanpa mengubah config rejoin lain). Cara pakai:
 - `arrange-window` — deteksi otomatis semua clone Roblox dan atur grid (clone yang lagi jalan dilewati)
 - `arrange-window --stop` — tutup clone yang aktif (kill PID aman, bukan force-stop) lalu atur grid
+- `arrange-window --slots 4 --stop --open-browser` — ukuran grid 4 kotak (2x2) meski clone cuma 2 + sekalian buka browser floating di slot kosong berikutnya
+- `arrange-window --cols 4 --stop --open-browser` — ukuran grid 4 kolom sejajar (1x4) + buka browser floating
 - `arrange-window --preview` — cek daftar clone dan koordinat grid tanpa menulis file
 - `arrange-window --setup-device` — aktifkan freeform, resizable, dan smallest width 600dp
-- `arrange-window --help` — lihat semua opsi (`--cols`, `--gap`, `--overlap`, `--prefix`, `--verify`, `--uninstall`)
+- `arrange-window --help` — lihat semua opsi (`--slots`, `--cols`, `--gap`, `--overlap`, `--browser`, `--browser-url`, `--prefix`, `--verify`, `--uninstall`)
 
 ---
 

@@ -8,6 +8,7 @@ curl -sL https://raw.githubusercontent.com/slophisticated/rejoin2/main/install_w
 ```
 Script `arrange-window` terpasang di `$PREFIX/bin/arrange-window` (tidak butuh Lua/Git/SQLite dan tidak menyentuh Termux:Boot).
 - Jalankan `arrange-window --stop` untuk menutup clone yang sedang aktif (via kill PID aman, bukan `am force-stop`) lalu langsung menata grid.
+- Jika hanya pasang 2 clone tapi mau ukuran grid 4 kotak (2x2) + sekalian buka browser floating: `arrange-window --slots 4 --stop --open-browser` (atau `--cols 4` untuk 4 kolom sejajar).
 - Jalankan `arrange-window --setup-device` jika freeform / resizable / smallest width 600dp belum aktif.
 - Jalankan `arrange-window --uninstall` untuk menghapus.
 

@@ -12,6 +12,7 @@
 #   arrange-window [opsi] [package1 package2 ...]
 
 COLS=0
+SLOTS=0
 GAP=0
 OFFSET_TOP=0
 OVERLAP=80
@@ -23,6 +24,9 @@ DRY_RUN=0
 DO_VERIFY=0
 DO_SETUP_DEVICE=0
 DO_UNINSTALL=0
+OPEN_BROWSER=0
+BROWSER_PKG=""
+BROWSER_URL=""
 TOLERANCE=10
 SELF_PATH="$0"
 
@@ -41,13 +45,18 @@ Tanpa argumen package, semua clone Roblox yang terpasang dideteksi otomatis.
 Opsi:
   --stop                 Tutup clone yang masih jalan (kill PID aman, bukan force-stop)
                          lalu atur posisinya
-  --cols N               Jumlah kolom grid (0 = otomatis, default: 0)
+  --slots N              Hitung ukuran grid seolah ada N jendela (mis. --slots 4 untuk
+                         ukuran 2x2 meski clone cuma 2, sisanya kosong untuk browser)
+  --cols N               Jumlah kolom grid (0 = otomatis, default: 0; mis. --cols 4)
   --gap N                Jarak antar jendela dalam pixel (default: 0)
   --overlap N            Baris atas numpuk ke bawah dalam pixel (0 = grid biasa, default: 80)
   --top N                Jarak kosong di atas layar dalam pixel (default: 0)
   --orientation MODE     landscape (default) atau auto
   --size WxH             Paksa ukuran layar manual, mis. 1280x720
   --prefix PREFIX        Tambahan filter prefix package, mis. com.apengjers.
+  --open-browser         Sekalian buka browser dalam mode floating window (freeform)
+  --browser PKG          Package browser spesifik (default: deteksi otomatis)
+  --browser-url URL      URL yang dibuka di browser (opsional, otomatis aktifkan --open-browser)
   --preview, --dry-run   Lihat hasil deteksi & koordinat grid tanpa menulis file
   --verify               Cek apakah posisi tersimpan cocok dengan target grid
   --setup-device         Aktifkan freeform, resizable, dan smallest width 600dp
@@ -57,9 +66,11 @@ Opsi:
 Contoh:
   arrange-window
   arrange-window --stop
-  arrange-window --cols 2 --overlap 80 --stop
+  arrange-window --slots 4 --stop --open-browser
+  arrange-window --cols 4 --stop --open-browser
+  arrange-window --slots 4 --open-browser --browser-url https://google.com
   arrange-window --preview
-  arrange-window --stop com.apengjers.v3 com.apengjers.v4 com.apengjers.v5 com.apengjers.v6
+  arrange-window --stop com.apengjers.v3 com.apengjers.v4
 EOF
 }
 
@@ -114,6 +125,31 @@ while [ $# -gt 0 ]; do
         --uninstall)
             DO_UNINSTALL=1
             shift
+            ;;
+        --open-browser)
+            OPEN_BROWSER=1
+            shift
+            ;;
+        --browser)
+            [ $# -ge 2 ] || die "--browser butuh nama package (mis. com.android.chrome)"
+            valid_pkg "$2" || die "nama package browser tidak valid: $2"
+            BROWSER_PKG=$2
+            OPEN_BROWSER=1
+            shift 2
+            ;;
+        --browser-url)
+            [ $# -ge 2 ] || die "--browser-url butuh URL (mis. https://google.com)"
+            case "$2" in
+                http://*|https://*) BROWSER_URL=$2 ;;
+                *) die "--browser-url harus diawali http:// atau https://" ;;
+            esac
+            OPEN_BROWSER=1
+            shift 2
+            ;;
+        --slots)
+            [ $# -ge 2 ] && is_uint "$2" || die "--slots butuh angka >= 0"
+            SLOTS=$2
+            shift 2
             ;;
         --cols)
             [ $# -ge 2 ] && is_uint "$2" || die "--cols butuh angka >= 0"
@@ -470,6 +506,102 @@ pos_label() {
     fi
 }
 
+# Detect an installed browser package (default handler first, then common browsers).
+detect_browser() {
+    if [ -n "$BROWSER_PKG" ]; then
+        return 0
+    fi
+    res=$(root "cmd package resolve-activity --brief -a android.intent.action.VIEW -d https://example.com" | tr -d '\r')
+    cand=$(printf '%s\n' "$res" | awk '
+        {
+            for (i = 1; i <= NF; i++) {
+                if (index($i, "/") > 1) {
+                    split($i, a, "/")
+                    if (a[1] != "android" && a[1] != "com.android.internal.app") {
+                        print a[1]
+                        exit
+                    }
+                }
+            }
+        }
+    ')
+    if [ -n "$cand" ] && valid_pkg "$cand"; then
+        BROWSER_PKG=$cand
+        return 0
+    fi
+
+    inst=$(
+        {
+            root "pm list packages"
+            root "cmd package list packages"
+        } | tr -d '\r' | sed -n 's/^package://p' | sort -u
+    )
+    for b in com.android.chrome com.kiwibrowser.browser mark.via.gp mark.via \
+             com.brave.browser org.mozilla.firefox com.opera.browser \
+             com.opera.mini.native com.microsoft.emmx com.android.browser \
+             org.chromium.webview_shell; do
+        if printf '%s\n' "$inst" | grep -qx "$b"; then
+            BROWSER_PKG=$b
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Open browser in Android freeform floating window mode (--windowingMode 5) and
+# best-effort resize its task to the next free grid slot.
+open_browser_floating() {
+    bl=$1; bt=$2; br=$3; bb=$4; blabel=$5
+    if ! detect_browser; then
+        warn "Browser tidak terdeteksi otomatis. Tentukan manual: --browser <package>"
+        return 1
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        info "Browser floating: $BROWSER_PKG ($blabel) -> left=$bl top=$bt right=$br bottom=$bb${BROWSER_URL:+ [$BROWSER_URL]}"
+        return 0
+    fi
+
+    if [ -n "$BROWSER_URL" ]; then
+        safe_url=$(printf '%s' "$BROWSER_URL" | sed "s/'/'\\\\''/g")
+        cmd="am start --windowingMode 5 -a android.intent.action.VIEW -d '$safe_url' -p '$BROWSER_PKG'"
+        fallback="am start -a android.intent.action.VIEW -d '$safe_url' -p '$BROWSER_PKG'"
+    else
+        cmd="am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p '$BROWSER_PKG'"
+        fallback="am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p '$BROWSER_PKG'"
+    fi
+
+    out=$(root_all "$cmd")
+    mode_note="freeform"
+    if printf '%s\n' "$out" | grep -Eiq 'Unknown option|Error:|Exception|Failure'; then
+        out=$(root_all "$fallback")
+        mode_note="normal (ROM tidak dukung --windowingMode 5)"
+        if printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure'; then
+            warn "Gagal membuka browser $BROWSER_PKG: $out"
+            return 1
+        fi
+    fi
+
+    # Best-effort: snap the newly opened freeform task to the target grid slot.
+    if [ "$mode_note" = "freeform" ] && [ -n "$bl" ]; then
+        sleep 1
+        tid=$(root "am stack list" | tr -d '\r' | awk -v pkg="$BROWSER_PKG" '
+            index($0, pkg) > 0 && /taskId=[0-9]+/ {
+                if (match($0, /taskId=[0-9]+/)) {
+                    t = substr($0, RSTART + 7, RLENGTH - 7)
+                }
+            }
+            END { if (t != "") print t }
+        ')
+        if is_uint "$tid"; then
+            root "am task resize $tid $bl $bt $br $bb" >/dev/null 2>&1
+            ok "Browser floating dibuka: $BROWSER_PKG ($blabel -> $bl,$bt,$br,$bb)"
+            return 0
+        fi
+    fi
+    ok "Browser dibuka ($mode_note): $BROWSER_PKG${BROWSER_URL:+ [$BROWSER_URL]}"
+    return 0
+}
+
 # --- Main ---
 
 if [ -z "$PKGS" ]; then
@@ -481,21 +613,25 @@ if [ -z "$PKGS" ]; then
 fi
 
 COUNT=$(printf '%s\n' "$PKGS" | wc -l | tr -d ' ')
+GRID_COUNT=$COUNT
+if [ "$SLOTS" -gt "$GRID_COUNT" ]; then
+    GRID_COUNT=$SLOTS
+fi
 detect_screen
 
 EFF_COLS=$COLS
 if [ "$EFF_COLS" -lt 1 ]; then
     EFF_COLS=1
-    while [ $((EFF_COLS * EFF_COLS)) -lt "$COUNT" ]; do
+    while [ $((EFF_COLS * EFF_COLS)) -lt "$GRID_COUNT" ]; do
         EFF_COLS=$((EFF_COLS + 1))
     done
 fi
-ROWS=$(( (COUNT + EFF_COLS - 1) / EFF_COLS ))
+ROWS=$(( (GRID_COUNT + EFF_COLS - 1) / EFF_COLS ))
 CELL_W=$(( (SW - GAP * (EFF_COLS - 1)) / EFF_COLS ))
 CELL_H=$(( (SH - OFFSET_TOP - GAP * (ROWS - 1)) / ROWS ))
 
 if [ "$CELL_W" -lt 50 ] || [ "$CELL_H" -lt 50 ]; then
-    die "ukuran grid terlalu kecil (${CELL_W}x${CELL_H}) untuk $COUNT clone di layar ${SW}x${SH}"
+    die "ukuran grid terlalu kecil (${CELL_W}x${CELL_H}) untuk $GRID_COUNT slot di layar ${SW}x${SH}"
 fi
 
 EFF_OVERLAP=$OVERLAP
@@ -505,8 +641,13 @@ elif [ "$EFF_OVERLAP" -gt $((CELL_H / 2)) ]; then
     EFF_OVERLAP=$((CELL_H / 2))
 fi
 
-printf '\n== Arrange Window (%d clone | layar %dx%d | grid %dx%d | gap %dpx | overlap %dpx)\n' \
-    "$COUNT" "$SW" "$SH" "$EFF_COLS" "$ROWS" "$GAP" "$EFF_OVERLAP"
+if [ "$GRID_COUNT" -gt "$COUNT" ]; then
+    printf '\n== Arrange Window (%d clone pada %d slot | layar %dx%d | grid %dx%d | gap %dpx | overlap %dpx)\n' \
+        "$COUNT" "$GRID_COUNT" "$SW" "$SH" "$EFF_COLS" "$ROWS" "$GAP" "$EFF_OVERLAP"
+else
+    printf '\n== Arrange Window (%d clone | layar %dx%d | grid %dx%d | gap %dpx | overlap %dpx)\n' \
+        "$COUNT" "$SW" "$SH" "$EFF_COLS" "$ROWS" "$GAP" "$EFF_OVERLAP"
+fi
 
 IDX=0
 OK_COUNT=0
@@ -609,6 +750,26 @@ while IFS= read -r pkg; do
 done < "$TMP_LIST"
 
 rm -f "$TMP_LIST"
+
+if [ "$OPEN_BROWSER" -eq 1 ] && [ "$DO_VERIFY" -eq 0 ]; then
+    MAX_SLOTS=$((EFF_COLS * ROWS))
+    bi=$COUNT
+    [ "$bi" -ge "$MAX_SLOTS" ] && bi=$((MAX_SLOTS - 1))
+    bcol=$((bi % EFF_COLS))
+    brow=$((bi / EFF_COLS))
+    if [ "$EFF_OVERLAP" -gt 0 ]; then
+        brow=$((ROWS - 1 - brow))
+    fi
+    bleft=$((bcol * (CELL_W + GAP)))
+    btop=$((OFFSET_TOP + brow * (CELL_H + GAP)))
+    bright=$((bleft + CELL_W))
+    bbottom=$((btop + CELL_H))
+    if [ "$brow" -lt $((ROWS - 1)) ]; then
+        bbottom=$((bbottom + EFF_OVERLAP))
+    fi
+    blabel=$(pos_label "$brow" "$bcol" "$ROWS" "$EFF_COLS")
+    open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+fi
 
 echo
 if [ "$DRY_RUN" -eq 1 ]; then

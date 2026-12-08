@@ -73,9 +73,11 @@ fi
 
 echo
 echo "SELESAI! Perintah 'arrange-window' sudah bisa dipakai kapan saja dari Termux:"
-echo "  arrange-window                -> atur posisi semua clone (yang lagi mati)"
-echo "  arrange-window --stop         -> tutup clone yg aktif lalu atur posisinya"
-echo "  arrange-window --preview      -> lihat grid tanpa ubah apa-apa"
-echo "  arrange-window --setup-device -> aktifkan freeform, resizable & 600dp"
-echo "  arrange-window --help         -> lihat semua opsi (kolom, gap, overlap, dll)"
-echo "  arrange-window --uninstall    -> hapus arrange-window"
+echo "  arrange-window                            -> atur posisi semua clone (yang lagi mati)"
+echo "  arrange-window --stop                     -> tutup clone yg aktif lalu atur posisinya"
+echo "  arrange-window --slots 4 --stop --open-browser -> ukuran 4 kotak (2x2) + buka browser floating"
+echo "  arrange-window --cols 4 --stop --open-browser  -> ukuran 4 kolom (1x4) + buka browser floating"
+echo "  arrange-window --preview                  -> lihat grid tanpa ubah apa-apa"
+echo "  arrange-window --setup-device             -> aktifkan freeform, resizable & 600dp"
+echo "  arrange-window --help                     -> lihat semua opsi (kolom, gap, overlap, dll)"
+echo "  arrange-window --uninstall                -> hapus arrange-window"
