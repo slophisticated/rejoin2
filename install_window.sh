@@ -4,7 +4,7 @@
 #   curl -sL https://raw.githubusercontent.com/slophisticated/rejoin2/main/install_window.sh | sh
 #
 # Optional env vars:
-#   SETUP_DEVICE=1   also enable freeform / resizable / smallest width 600dp
+#   SETUP_DEVICE=0   skip freeform / resizable / smallest width 600dp setup (default: 1 = on)
 #   AUTO_STOP=1      stop running clones immediately during install to apply layout right away
 #   REJOIN_BRANCH=.. branch to download from (default: main)
 
@@ -57,9 +57,9 @@ else
     die "gagal mengunduh $RAW_URL (cek koneksi internet / GitHub)"
 fi
 
-step "3/3 Terapkan arrange-window & buka browser floating"
+step "3/3 Setting device (600dp), arrange-window & buka browser floating"
 if [ "$ROOT_OK" -eq 1 ]; then
-    if [ "${SETUP_DEVICE:-0}" = 1 ]; then
+    if [ "${SETUP_DEVICE:-1}" = 1 ]; then
         "$TARGET" --setup-device </dev/null
     fi
     set -- --slots "${SLOTS:-4}" --open-browser
