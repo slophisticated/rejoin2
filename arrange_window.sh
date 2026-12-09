@@ -988,8 +988,15 @@ rm -f "$TMP_LIST"
 
 if [ "$OPEN_BROWSER" -eq 1 ] && [ "$DO_VERIFY" -eq 0 ]; then
     MAX_SLOTS=$((EFF_COLS * ROWS))
-    bi=$COUNT
-    [ "$bi" -ge "$MAX_SLOTS" ] && bi=$((MAX_SLOTS - 1))
+    # Put browser in the next free slot after clones; when fewer than 2 clones were
+    # detected on a 3+ slot grid (e.g. --slots 4), place browser on the upper row
+    # (last slot) so it never collides with Roblox clone #1/#2 on the bottom row.
+    if [ "$COUNT" -lt 2 ] && [ "$MAX_SLOTS" -ge 3 ]; then
+        bi=$((MAX_SLOTS - 1))
+    else
+        bi=$COUNT
+        [ "$bi" -ge "$MAX_SLOTS" ] && bi=$((MAX_SLOTS - 1))
+    fi
     bcol=$((bi % EFF_COLS))
     brow=$((bi / EFF_COLS))
     if [ "$EFF_OVERLAP" -gt 0 ]; then
