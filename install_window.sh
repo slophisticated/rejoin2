@@ -80,7 +80,7 @@ if [ "$ROOT_OK" -eq 1 ]; then
         [ -n "${BROWSER:-}" ] && set -- "$@" --browser "$BROWSER"
         [ -n "${BROWSER_URL:-}" ] && set -- "$@" --browser-url "$BROWSER_URL"
         nohup "$TARGET" "$@" >> "$HOME/.arrange-window-boot.log" 2>&1 </dev/null &
-        ok "monitor browser aktif di background (auto buka ulang tiap 15 dtk jika ketutup)"
+        ok "monitor browser aktif di background (auto buka ulang tiap 5 dtk jika ketutup)"
     fi
 else
     warn "dilewati karena root belum aktif"
@@ -101,7 +101,7 @@ if [ "${SETUP_BOOT:-1}" = 1 ]; then
 # & watch Via browser on every boot. Separate from start-rejoin.sh so it never conflicts.
 # Disable auto-update with: touch \$HOME/.arrange-window-no-update
 command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
-sleep 15
+sleep ${BOOT_DELAY:-5}
 {
     echo "=== Boot arrange-window: \$(date) ==="
     if [ ! -f "\$HOME/.arrange-window-no-update" ] && command -v curl >/dev/null 2>&1; then
