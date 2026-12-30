@@ -491,6 +491,56 @@ is_running() {
     [ "$res" = "RUNNING" ]
 }
 
+# Check whether a package has a window on screen via `dumpsys window windows`.
+# Returns: 0 = window present, 1 = confirmed no window, 2 = dump unreadable (do not guess).
+has_window() {
+    pkg=$1
+    dump=$(root "dumpsys window windows" | tr -d '\r')
+    case "$dump" in
+        *"Window{"*) ;;
+        *) return 2 ;;
+    esac
+    if printf '%s\n' "$dump" | awk -v pkg="$pkg" '
+        /Window\{/ && !/^[[:space:]]*m[A-Za-z0-9_]*=/ {
+            idx = index($0, " " pkg)
+            if (idx > 0) {
+                before = substr($0, 1, idx - 1)
+                after = substr($0, idx + length(pkg) + 1, 1)
+                if (before ~ / u[0-9]+$/ && (after == "/" || after == "}" || after == " " || after == "")) {
+                    found = 1
+                    exit 0
+                }
+            }
+        }
+        END { exit(found ? 0 : 1) }
+    '; then
+        return 0
+    fi
+    return 1
+}
+
+# Bring a running browser window back to front without killing its process (keeps tabs).
+focus_browser() {
+    pkg=$1
+    out=$(root_all "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p '$pkg' -f 0x200000")
+    if ! printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure|Activity not started|unable to resolve'; then
+        return 0
+    fi
+    out=$(root_all "monkey -p '$pkg' -c android.intent.category.LAUNCHER 1")
+    if printf '%s\n' "$out" | grep -q 'Events injected'; then
+        return 0
+    fi
+    case "$pkg" in
+        *via*)
+            out=$(root_all "am start -n '$pkg/mark.via.Shell' -f 0x200000")
+            if ! printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure|Activity not started|unable to resolve'; then
+                return 0
+            fi
+            ;;
+    esac
+    return 1
+}
+
 # Stop only the target clone's processes via PID kill (never `am force-stop`).
 stop_clone() {
     pkg=$1
@@ -1031,12 +1081,30 @@ if [ "$OPEN_BROWSER" -eq 1 ] && [ "$DO_VERIFY" -eq 0 ]; then
         trap 'rm -f "$WATCH_PID_FILE"; exit 0' INT TERM EXIT
         echo
         echo "Monitor browser floating aktif ($BROWSER_PKG, PID $$, cek tiap ${WATCH_INTERVAL} dtk). Tekan Ctrl+C untuk berhenti."
+        no_win_streak=0
         while true; do
             stty isig 2>/dev/null
             sleep "$WATCH_INTERVAL"
             if ! is_running "$BROWSER_PKG"; then
+                no_win_streak=0
                 warn "Browser $BROWSER_PKG ketutup -> buka ulang floating..."
                 open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+                continue
+            fi
+            has_window "$BROWSER_PKG"
+            hw=$?
+            if [ "$hw" -eq 0 ]; then
+                no_win_streak=0
+            elif [ "$hw" -eq 1 ]; then
+                no_win_streak=$((no_win_streak + 1))
+                if [ "$no_win_streak" -eq 2 ]; then
+                    warn "Jendela $BROWSER_PKG hilang (proses masih hidup) -> coba tampilkan lagi..."
+                    focus_browser "$BROWSER_PKG"
+                elif [ "$no_win_streak" -ge 3 ]; then
+                    no_win_streak=0
+                    warn "Jendela $BROWSER_PKG tetap tidak muncul -> restart & buka ulang floating..."
+                    open_browser_floating "$bleft" "$btop" "$bright" "$bbottom" "$blabel"
+                fi
             fi
         done
     fi
