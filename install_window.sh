@@ -10,10 +10,11 @@
 #   AUTO_STOP=1      stop running clones immediately during install to apply layout right away
 #   SLOTS=4          grid slot count (default: 4 -> 2x2)
 #   BROWSER=...      specific browser package (default: auto-detect, prioritizes mark.via.gq)
-#   BROWSER_URL=...  optional URL to open in browser
+#   BROWSER_URL=...  URL to open in browser (default: Roblox privacy/visibility page)
 #   REJOIN_BRANCH=.. branch to download from (default: main)
 
 BRANCH=${REJOIN_BRANCH:-main}
+BROWSER_URL=${BROWSER_URL:-"https://www.roblox.com/my/account#!/privacy/VisibilityAndPrivateServers/Visibility"}
 RAW_URL=${RAW_URL:-"https://raw.githubusercontent.com/slophisticated/rejoin2/$BRANCH/arrange_window.sh"}
 BIN_DIR="${PREFIX:-/data/data/com.termux/files/usr}/bin"
 TARGET="$BIN_DIR/arrange-window"

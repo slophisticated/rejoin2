@@ -29,7 +29,7 @@ WATCH_BROWSER=0
 WATCH_ONLY=0
 WATCH_INTERVAL=5
 BROWSER_PKG=""
-BROWSER_URL=""
+BROWSER_URL="https://www.roblox.com/my/account#!/privacy/VisibilityAndPrivateServers/Visibility"
 TOLERANCE=10
 SELF_PATH="$0"
 
@@ -797,6 +797,15 @@ open_browser_floating() {
                 ok "Browser App Cloner dibuka: $BROWSER_PKG [$BROWSER_URL]"
                 return 0
             fi
+            case "$BROWSER_PKG" in
+                *via*)
+                    out=$(root_all "am start -a android.intent.action.VIEW -d '$safe_url' -n '$BROWSER_PKG/mark.via.Shell'")
+                    if ! printf '%s\n' "$out" | grep -Eiq 'Error:|Exception|Failure|Activity not started|unable to resolve'; then
+                        ok "Browser App Cloner dibuka: $BROWSER_PKG (mark.via.Shell) [$BROWSER_URL]"
+                        return 0
+                    fi
+                    ;;
+            esac
         fi
 
         # 1) Try standard MAIN/LAUNCHER intent
